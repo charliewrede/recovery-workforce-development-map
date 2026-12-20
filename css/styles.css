@@ -582,7 +582,7 @@ details summary {
     display: block;
     width: 16px;
     height: 16px;
-    background: #ffffff;
+    background: #000000;      /* the outline */
     clip-path: var(--shape-path);
 }
 
@@ -596,12 +596,11 @@ details summary {
     transform: scale(1.15);
 }
 
-/* The shadow goes on the wrapper, because clip-path would cut it off */
-
-.leaflet-point-pane .protective-div-icon,
-.leaflet-partner-pane .protective-div-icon,
-.symbol-swatch {
-    filter: drop-shadow(0 0 1px rgba(15, 23, 42, 0.75)) drop-shadow(0 1px 1px rgba(15, 23, 42, 0.35));
+/* Pins have no room for a second shape inside, so their thin black border
+   is drawn around them instead (on the wrapper: clip-path would cut it off) */
+.protective-div-icon:has(.protective-shape-pin),
+.symbol-swatch:has(.protective-shape-pin) {
+    filter: drop-shadow(1px 0 0 #000) drop-shadow(-1px 0 0 #000) drop-shadow(0 1px 0 #000) drop-shadow(0 -1px 0 #000);
 }
 
 /* Transit stops: small white dots with a dark ring */
@@ -750,7 +749,6 @@ details summary {
     border-radius: 50%;
     font-size: 11px;
     line-height: 1;
-    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.4);
 }
 
 /* Above the line, so that it does not hide the route */
@@ -786,13 +784,12 @@ details summary {
 .route-number {
     position: absolute;
     padding: 1px 5px;
-    border: 1.5px solid #fff;
+    border: 1.5px solid #000;
     border-radius: 5px;
     transform: translate(-50%, -50%);
     font-size: 10.5px;
     line-height: 14px;
     white-space: nowrap;
-    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.35);
 }
 
 /* ---- Rail stations ---- */
@@ -924,10 +921,9 @@ details summary {
 
 .sign {
     padding: 3px 8px;
-    border: 2px solid #fff;
+    border: 1.5px solid #000;
     border-radius: 7px;
     font-size: 11px;
-    box-shadow: 0 1px 5px rgba(15, 23, 42, 0.35);
 }
 
 .sign b {
