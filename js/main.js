@@ -5,8 +5,10 @@
 // using the other files in this folder.
 //
 //   config.js ........ what is on this map (layers, colors, popups)
-//   descriptions.js .. the text behind the "i" buttons, and the sources
+//   descriptions.js .. the user guide, the text behind the "i" buttons, and the sources
+//   basemaps.js ...... the background maps
 //   layers.js ........ loads the data and draws the layers
+//   transit.js ....... draws routes, stations and ride-by-phone zones
 //   popups.js ........ builds popup text
 //   sidebar.js ....... fills in the sidebar
 //   search.js ........ the address search box
@@ -21,13 +23,16 @@
 
 import { MAP, PANES, LAYERS } from "./config.js";
 
+import { createBasemaps } from "./basemaps.js";
 import { loadLayerData, createLayers } from "./layers.js";
 import {
     addRegions,
+    addViews,
     addBasemapButtons,
     addLayerList,
     addLegend,
     addSources,
+    addGuide,
     addPanelButton
 } from "./sidebar.js";
 import { addAddressSearch } from "./search.js";
@@ -71,35 +76,7 @@ PANES.forEach(pane => {
 // 3. ADD THE BASEMAPS
 // ============================================================================
 
-// Each basemap is one or more tile layers (a background, sometimes with
-// separate street names on top). Only one basemap is shown at a time.
-function createBasemaps() {
-
-    const tiles = {};
-
-    MAP.basemaps.forEach(({ id, layers }) => {
-        tiles[id] = layers.map(({ url, ...options }) =>
-            L.tileLayer(url, { maxZoom: MAP.maxZoom, ...options }));
-    });
-
-    let current = null;
-
-    function show(id) {
-
-        if (current) {
-            tiles[current].forEach(layer => map.removeLayer(layer));
-        }
-
-        current = id;
-        tiles[id].forEach(layer => layer.addTo(map));
-    }
-
-    show(MAP.basemaps[0].id);
-
-    return { options: MAP.basemaps, show, current: () => current };
-}
-
-const basemaps = createBasemaps();
+const basemaps = createBasemaps(map);
 
 
 // ============================================================================
@@ -108,6 +85,7 @@ const basemaps = createBasemaps();
 
 addBasemapButtons(basemaps);
 addSources();
+addGuide();
 
 const panel = addPanelButton(map);
 
@@ -136,8 +114,12 @@ loadLayerData()
             .forEach(config => layers[config.id].addTo(map));
 
         // Metro county names only fit once zoomed in (css/styles.css)
-        const refreshLabels = () => map.getContainer()
-            .classList.toggle("zoomed-out", map.getZoom() < 10);
+        // and badges shrink to icons when the map is far out
+        const refreshLabels = () => {
+            map.getContainer().classList.toggle("zoomed-out", map.getZoom() < 10);
+            map.getContainer().classList.toggle("zoomed-mid", map.getZoom() < 9);
+            map.getContainer().classList.toggle("zoomed-far", map.getZoom() < 8);
+        };
 
         map.on("zoomend", refreshLabels);
         refreshLabels();
@@ -145,7 +127,10 @@ loadLayerData()
         // ---- Fill in the rest of the sidebar -------------------------------
 
         addLayerList(map, layers, data);
-        addLegend(map, layers);
+        addLegend(map, layers, data);
+
+        // Last, because it switches on the first view's layers
+        addViews(map, layers, data, basemaps);
     })
     .catch(function (error) {
 

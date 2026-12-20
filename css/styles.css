@@ -71,6 +71,11 @@ a {
     outline-offset: 2px;
 }
 
+/* The browser draws a box around a shape on the map when it is clicked */
+.leaflet-container path:focus {
+    outline: none;
+}
+
 #app {
     display: flex;
     height: 100%;
@@ -198,6 +203,38 @@ details summary {
 
 .sources li {
     margin: 5px 0;
+}
+
+/* "How to use this map" */
+
+.guide {
+    padding-top: 10px;
+    padding-bottom: 10px;
+    background: var(--indigo-light);
+}
+
+.guide summary {
+    color: var(--indigo);
+    font-size: 13.5px;
+}
+
+.guide h3 {
+    margin: 12px 0 4px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+.guide ul {
+    margin: 0;
+    padding-left: 18px;
+}
+
+.guide li {
+    margin: 5px 0;
+    line-height: 1.4;
 }
 
 /* ==========================================================================
@@ -512,6 +549,7 @@ details summary {
 }
 
 .barkey i {
+    background: color-mix(in srgb, var(--key-color) var(--key-strength, 100%), #f4f4f4);
     display: inline-block;
     width: 11px;
     height: 11px;
@@ -544,9 +582,32 @@ details summary {
     display: block;
     width: 16px;
     height: 16px;
-    background: rgba(40, 40, 40, 0.85);
+    background: #ffffff;
     clip-path: var(--shape-path);
-    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.22));
+}
+
+/* Pointing at a symbol makes it a little larger. Done here rather than in
+   JavaScript, so it can never get stuck at the larger size. */
+.protective-div-icon .symbol {
+    transition: transform 0.12s ease;
+}
+
+.protective-div-icon:hover .symbol {
+    transform: scale(1.15);
+}
+
+/* The shadow goes on the wrapper, because clip-path would cut it off */
+
+.leaflet-point-pane .protective-div-icon,
+.leaflet-partner-pane .protective-div-icon,
+.symbol-swatch {
+    filter: drop-shadow(0 0 1px rgba(15, 23, 42, 0.75)) drop-shadow(0 1px 1px rgba(15, 23, 42, 0.35));
+}
+
+/* Transit stops: small white dots with a dark ring */
+
+.protective-shape-circle {
+    background: #1e293b;
 }
 
 .symbol::after {
@@ -605,6 +666,16 @@ details summary {
     --shape-path: polygon(25% 0, 75% 0, 100% 50%, 75% 100%, 25% 100%, 0 50%);
 }
 
+/* Program partner sites: a map pin with a white center */
+.protective-shape-pin {
+    --shape-path: path("M13 25C13 25 4 15.500 4 10A9 9 0 0 1 22 10C22 15.500 13 25 13 25Z");
+}
+
+.protective-shape-pin::after {
+    inset: 0;
+    background: radial-gradient(circle at 50% 38.5%, #fff 0 3.2px, var(--marker-color) 3.8px);
+}
+
 /* Arts / Culture / Amphitheaters */
 .protective-shape-star {
     --shape-path:
@@ -617,14 +688,18 @@ details summary {
    7. COUNTY NAMES AND TRANSIT ZONES
    ========================================================================== */
 
-.leaflet-tooltip.area-label {
-    padding: 0;
-    border: none;
-    background: transparent;
-    box-shadow: none;
-    color: #000000;
+/* Centers the name on its spot */
+.area-label span {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    white-space: nowrap;
+}
+
+.area-label {
+    color: #1e293b;
     font-size: 12px;
-    font-weight: 800;
+    font-weight: 700;
+    letter-spacing: 0.02em;
     pointer-events: none;
 
     /* White outline, so names stay readable on red tracts */
@@ -637,13 +712,240 @@ details summary {
     display: none;
 }
 
-/* Striped fill (the pattern is in index.html). Only the edge can be clicked,
-   so the census tracts underneath still respond. */
+/* ---- Routes: pointing at one fades the others (js/transit.js) ---- */
 
-path.transit-zone {
-    fill: url(#stripes);
-    fill-opacity: 1;
-    pointer-events: stroke !important;
+.leaflet-bus-pane path,
+.leaflet-rail-pane path,
+.leaflet-intercity-pane path {
+    transition: opacity 0.15s;
+}
+
+.route-focus .leaflet-bus-pane path,
+.route-focus .leaflet-rail-pane path,
+.route-focus .leaflet-intercity-pane path {
+    opacity: 0.18;
+}
+
+.route-focus path.is-route-focus {
+    opacity: 1 !important;
+}
+
+/* ---- Badges on the map: rail letters and bus signs ---- */
+
+.badge-row {
+    position: absolute;
+    display: flex;
+    gap: 3px;
+    transform: translate(-50%, -50%);
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.rail-badge {
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    font-size: 11px;
+    line-height: 1;
+    box-shadow: 0 1px 4px rgba(15, 23, 42, 0.4);
+}
+
+/* Above the line, so that it does not hide the route */
+.bus-badges .badge-row {
+    top: -28px;
+}
+
+/* Left of the last station, so that its dot and name stay visible */
+.rail-badges .badge-row {
+    left: -12px;
+    transform: translate(-100%, -50%);
+}
+
+.legend-rail-title {
+    margin-top: 4px;
+    font-size: 12px;
+}
+
+.legend-rail-title small {
+    display: block;
+    font-size: 11px;
+    color: var(--ink2);
+}
+
+.legend-rail {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 3px;
+    margin: 4px 0 6px;
+}
+
+/* Route numbers along the streets */
+.route-number {
+    position: absolute;
+    padding: 1px 5px;
+    border: 1.5px solid #fff;
+    border-radius: 5px;
+    transform: translate(-50%, -50%);
+    font-size: 10.5px;
+    line-height: 14px;
+    white-space: nowrap;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.35);
+}
+
+/* ---- Rail stations ---- */
+
+.station-dot {
+    display: block;
+    width: 10px;
+    height: 10px;
+    border: 2px solid #1e293b;
+    border-radius: 50%;
+    background: #fff;
+}
+
+.station .station-dot {
+    position: absolute;
+    transform: translate(-50%, -50%);
+}
+
+.station.shared .station-dot {
+    width: 14px;
+    height: 14px;
+}
+
+.station span {
+    display: none;
+    position: absolute;
+    left: 11px;
+    transform: translateY(-50%);
+    color: #0f172a;
+    font-size: 12px;
+    font-weight: 650;
+    line-height: 1.1;
+    white-space: nowrap;
+    text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 0 3px #fff, 0 0 4px #fff, 0 0 4px #fff;
+}
+
+.station.named span {
+    display: block;
+}
+
+.zoomed-mid .station:not(.is-focus),
+.zoomed-out .station:not(.major):not(.is-focus) {
+    display: none;
+}
+
+/* ---- The full transit map (the "Transit map" view) ---- */
+
+.transit-map .zone-area {
+    fill: #4f46e5;
+    fill-opacity: 0.045;
+    stroke-width: 1.3px;
+    stroke-opacity: 0.6;
+}
+
+/* The areas of the services in an open "Ride by phone here" card */
+.transit-map .zone-picked {
+    stroke-width: 3px;
+    stroke-opacity: 1;
+    stroke-dasharray: none;
+    fill-opacity: 0.12;
+}
+
+.ride-card {
+    max-height: 320px;
+    overflow-y: auto;
+    margin-right: 6px;
+}
+
+.ride-title {
+    margin-bottom: 6px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #4f46e5;
+}
+
+.ride {
+    padding: 8px 0;
+    border-top: 1px solid var(--line);
+}
+
+.ride-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.leaflet-popup-content a.ride-call {
+    flex: none;
+    padding: 2px 9px;
+    border-radius: 999px;
+    background: #4f46e5;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.ride-agency {
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.ride p,
+.ride details {
+    margin: 4px 0 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--ink2);
+}
+
+.ride summary {
+    font-weight: 600;
+    color: var(--ink);
+}
+
+.ride-none {
+    margin: 0;
+    font-size: 12.5px;
+}
+
+/* Rail letters and bus signs are left out of views about something else */
+.leaflet-container:not(.with-badges) .rail-badges,
+.leaflet-container:not(.with-badges) .bus-badges {
+    display: none;
+}
+
+.sign {
+    padding: 3px 8px;
+    border: 2px solid #fff;
+    border-radius: 7px;
+    font-size: 11px;
+    box-shadow: 0 1px 5px rgba(15, 23, 42, 0.35);
+}
+
+.sign b {
+    display: block;
+}
+
+
+
+
+
+
+
+
+/* ":not(.is-focus)": shown anyway while the mouse is on them in the legend */
+.zoomed-out .metro-zone:not(.is-focus),
+.zoomed-mid .rail-badges:not(.is-focus),
+.zoomed-far .bus-badges:not(.is-focus) {
+    display: none;
 }
 
 /* Region buttons: two per row, each in its region's color */
@@ -661,6 +963,114 @@ path.transit-zone {
 .regions button.on {
     border-color: var(--region-color);
     background: var(--region-color);
+}
+
+/* View buttons: three per row, with a short explanation below */
+
+.views {
+    flex-wrap: wrap;
+}
+
+/* The starting view gets a row of its own */
+.views button:first-child {
+    flex-basis: 100%;
+}
+
+.views button {
+    flex: 1 1 30%;
+    padding-left: 4px;
+    padding-right: 4px;
+}
+
+.view-text p {
+    margin: 10px 0 0;
+    font-size: 12.5px;
+    color: var(--ink2);
+}
+
+/* List of tracts in the "Transit gaps" view */
+
+.gap-list {
+    max-height: 260px;
+    margin-top: 10px;
+    overflow-y: auto;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+}
+
+.gap-head {
+    position: sticky;
+    top: 0;
+    display: flex;
+    justify-content: space-between;
+    padding: 6px 10px;
+    background: var(--bg);
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--ink2);
+}
+
+.gap-list .gap-head span {
+    flex: none;
+}
+
+.gap-list button {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    padding: 6px 10px;
+    border: 0;
+    border-top: 1px solid var(--line);
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.gap-list button:hover {
+    background: var(--indigo-light);
+}
+
+.gap-list i {
+    flex: none;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+}
+
+.gap-list span {
+    flex: 1;
+}
+
+.gap-list small,
+.legend-row small {
+    display: block;
+    font-size: 11px;
+    color: var(--ink2);
+}
+
+.gap-list em {
+    font-style: normal;
+    font-variant-numeric: tabular-nums;
+}
+
+.line-swatch {
+    flex: none;
+    width: 24px;
+    height: 8px;
+}
+
+.all-layers {
+    margin-top: 12px;
+}
+
+.all-layers > summary {
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
 }
 
 /* ==========================================================================
@@ -693,6 +1103,50 @@ path.transit-zone {
     display: grid;
     gap: 2px;
     margin: 3px 0 8px;
+}
+
+/* Pointing at the legend fades everything else (js/sidebar.js, section 5) */
+
+.legend-focus .leaflet-zone-pane path:not(.is-focus),
+.legend-focus .leaflet-intercity-pane path:not(.is-focus),
+.legend-focus .leaflet-bus-pane path:not(.is-focus),
+.legend-focus .leaflet-rail-pane path:not(.is-focus),
+.legend-focus .leaflet-marker-icon:not(.is-focus):not(.area-label) {
+    opacity: 0.12 !important;
+}
+
+.map-legend [data-layer] {
+    margin-left: -6px;
+    margin-right: -6px;
+    padding-left: 6px;
+    padding-right: 6px;
+    border-radius: 6px;
+    cursor: default;
+}
+
+.map-legend .legend-row:hover {
+    background: var(--indigo-light);
+}
+
+.legend-rail .rail-badge {
+    transition: transform 0.12s;
+}
+
+.legend-rail .rail-badge:hover {
+    transform: scale(1.25);
+}
+
+.legend-tip {
+    margin-top: 6px;
+    font-size: 11px;
+    color: var(--muted);
+}
+
+/* Touch screens have no mouse to point with */
+@media (hover: none) {
+    .legend-tip {
+        display: none;
+    }
 }
 
 .legend-row {
@@ -872,7 +1326,11 @@ path.transit-zone {
     }
 }
 
-/* Partner stars: a white edge so they stand out from the symbols below them */
-.leaflet-partner-pane .protective-div-icon {
-    filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff) drop-shadow(0 0 2px #fff);
+/* Zoomed out, smaller station dots keep the rail lines visible */
+
+.zoomed-out .station .station-dot,
+.zoomed-out .station.shared .station-dot {
+    width: 7px;
+    height: 7px;
+    border-width: 1.5px;
 }

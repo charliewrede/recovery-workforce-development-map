@@ -13,6 +13,7 @@
 //   2. Regions ............. the three regions and their buttons
 //   3. Address search ...... Geoapify key and search area
 //   4. SVI color scale ..... the yellow-to-red ramp for census tracts
+//   4b. Views .............. the view buttons and transit service levels
 //   5. Popups .............. the rows shown in each kind of popup
 //   6. Layers .............. one entry per layer on the map
 //   7. Layer list .......... arrangement of the layers in the sidebar
@@ -52,22 +53,21 @@ export const MAP = {
     // hold street and place names and are drawn above the census tracts.
     basemaps: [
         {
-            id: "streets",
-            label: "Streets",
-            layers: [
-                {
-                    url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
-                    attribution: "&copy; OpenStreetMap contributors"
-                }
-            ]
-        },
-        {
             id: "light",
             label: "Light",
             layers: [
                 { url: esri("Canvas/World_Light_Gray_Base"), maxNativeZoom: 16, attribution: ESRI_CREDIT },
                 { url: esri("Canvas/World_Light_Gray_Reference"), maxNativeZoom: 16, pane: "baseLabelPane" }
             ]
+        },
+        {
+            // Used by the Transit map view. Its colors are in js/basemaps.js.
+            id: "map",
+            label: "Map",
+            vector: {
+                style: "https://tiles.openfreemap.org/styles/bright",
+                attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> &copy; OpenMapTiles, OpenStreetMap contributors'
+            }
         },
         {
             id: "satellite",
@@ -79,23 +79,33 @@ export const MAP = {
         }
     ],
 
+    // Draws the "Map" background; only downloaded when needed
+    maplibre: {
+        css: "https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css",
+        js: "https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js",
+        leafletPlugin: "https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.0.22/leaflet-maplibre-gl.js"
+    },
+
     popupMaxWidth: 350
 };
 
 // Panes control drawing order: a higher zIndex is drawn on top.
 export const PANES = [
     { name: "censusPane",    zIndex: 300 },
-    { name: "zonePane",      zIndex: 420 },
+    { name: "highlightPane", zIndex: 410, clickThrough: true },   // outline of the tract under the mouse
+    { name: "zonePane",      zIndex: 420, clickThrough: true },
     { name: "baseLabelPane", zIndex: 460, clickThrough: true },
     { name: "countyPane",    zIndex: 500, clickThrough: true },
-    { name: "regionPane",    zIndex: 510, clickThrough: true },
+    { name: "intercityPane", zIndex: 590 },
+    { name: "maskPane",      zIndex: 595, clickThrough: true },   // fades everything outside the regions
     { name: "busPane",       zIndex: 600 },
-    { name: "intercityPane", zIndex: 610 },
     { name: "railPane",      zIndex: 620 },
     { name: "stopPane",      zIndex: 700 },
+    { name: "stationPane",   zIndex: 720 },
+    { name: "labelPane",     zIndex: 750, clickThrough: true },
+    { name: "badgePane",     zIndex: 780 },
     { name: "pointPane",     zIndex: 800 },
     { name: "partnerPane",   zIndex: 850 },
-    { name: "labelPane",     zIndex: 900, clickThrough: true },
     { name: "popupTopPane",  zIndex: 1200 }
 ];
 
@@ -179,6 +189,122 @@ export const TOP_TRACTS = {
 
 
 // ============================================================================
+// 4b. TRANSIT SERVICE LEVELS AND VIEWS
+// ============================================================================
+
+// Transit is drawn in one of three looks, chosen by each view:
+//
+//   "quiet"  thin dark lines that sit in the background, over the SVI colors
+//   "color"  the same, but with rail lines in their own colors and buses in
+//            the "color" of their layer (section 6)
+//   "map"    a full transit map: route colors, stations, route numbers
+
+// How often a route runs, from its weekday trips (both directions together).
+// 120 trips is about every 15 minutes all day; 30 is about once an hour.
+// scripts/build_data.py uses the same cut points for census tracts.
+//
+//   minZoom   in Metro Denver, hide these routes until the map is zoomed in
+//             this far, so the main network stands out from a distance
+export const SERVICE_LEVELS = [
+    {
+        minTrips: 120, label: "Frequent", note: "about every 15 min", minZoom: 0,
+        map:   { weight: 3.6, opacity: 1 },
+        quiet: { color: "#1E293B", weight: 1.6, opacity: 0.7 }
+    },
+    {
+        minTrips: 30, label: "Regular", note: "every 20 to 60 min", minZoom: 9.25,
+        map:   { weight: 2.3, opacity: 0.9 },
+        quiet: { color: "#1E293B", weight: 1, opacity: 0.6 }
+    },
+    {
+        minTrips: 0, label: "Limited", note: "a few trips a day", minZoom: 10.5,
+        map:   { weight: 1.3, opacity: 0.8 },
+        quiet: { color: "#1E293B", weight: 0.9, opacity: 0.55, dashArray: "2 4" }
+    }
+];
+
+// "Transit gaps" view: only high-SVI tracts are colored, by the best transit
+// service within a quarter mile ("SERVICE" in the census tract data).
+export const GAP_COLORS = [
+    { service: ["None"],                label: "No transit found",        color: "#86198F", isGap: true },
+    { service: ["On-demand only"],      label: "Ride-by-phone only",      color: "#D946EF", isGap: true },
+    { service: ["Limited"],             label: "Only a few trips a day",  color: "#F0ABFC", isGap: true },
+    { service: ["Regular", "Frequent"], label: "Regular or frequent service", color: "#5EEAD4", isGap: false }
+];
+
+export const GAP_OTHER = { label: "Not high SVI", color: "#E2E8F0" };
+
+// The buttons at the top of the sidebar. Choosing one switches on exactly the
+// layers listed (boundaries always stay on). The first is shown at the start.
+//
+//   tracts        "svi", "gaps", or null for no census tracts
+//   tractOpacity  lower values let the other layers stand out
+//   transit       "quiet", "color" or "map" (see above); quiet when left out
+//   basemap       background map to switch to; "light" when left out
+export const VIEWS = [
+    {
+        id: "overview",
+        label: "Vulnerability + transit",
+        text: "Social vulnerability by census tract, with the transit network on top. Point at a line to single it out and click it for details. Dashed outlines are rides you book by phone: click a census tract for the services and numbers there. Zoom in for more routes. Rail stations and stops can be added under “Choose individual layers”.",
+        tracts: "svi",
+        tractOpacity: 0.8,
+        transit: "color",
+        layers: ["rail", "intercityBus", "localBus", "onDemand"]
+    },
+    {
+        id: "transit",
+        label: "Transit map",
+        text: "Every route in its operator’s own color. Thicker bus lines run more often. Zoom in for more routes, route numbers and station names. Dashed outlines show areas with rides you book by phone. Click any spot on the map to see which of these services pick up there, with their numbers.",
+        tracts: null,
+        tractOpacity: 0.45,
+        transit: "map",
+        basemap: "map",
+        layers: ["rail", "stations", "intercityBus", "localBus", "onDemand", "stops"]
+    },
+    {
+        id: "gaps",
+        label: "Transit gaps",
+        text: "Where high vulnerability meets weak transit. Only census tracts with a high SVI are colored.",
+        tracts: "gaps",
+        tractOpacity: 0.8,
+        layers: ["rail", "intercityBus"]
+    },
+    {
+        id: "svi",
+        label: "Vulnerability",
+        text: "Social vulnerability by census tract, with nothing on top.",
+        tracts: "svi",
+        tractOpacity: 0.8,
+        layers: []
+    },
+    {
+        id: "jobs",
+        label: "Jobs",
+        text: "Workforce centers, vocational rehabilitation and employers open to people in recovery.",
+        tracts: "svi",
+        tractOpacity: 0.8,
+        layers: ["rail", "workforceCenters", "dvrOffices", "recoveryFriendly", "ipsAgencies"]
+    },
+    {
+        id: "schools",
+        label: "Schools",
+        text: "Colleges and adult education. Public schools appear as you zoom in.",
+        tracts: "svi",
+        tractOpacity: 0.8,
+        layers: ["rail", "publicSchools", "colleges", "adultEducation"]
+    },
+    {
+        id: "care",
+        label: "Treatment",
+        text: "Hospitals, substance use disorder treatment and the program’s partner sites.",
+        tracts: "svi",
+        tractOpacity: 0.8,
+        layers: ["rail", "hospitals", "sudTreatment", "partnerSites"]
+    }
+];
+
+
+// ============================================================================
 // 5. POPUPS
 //
 // Each popup is a list of rows, shown top to bottom. A row is skipped when
@@ -220,6 +346,8 @@ export const POPUPS = {
 
         // Transit (worked out by scripts/build_data.py)
         censusPercent("Households Without a Vehicle", "EP_NOVEH"),
+        field("Best Scheduled Transit Within 1/4 Mile", properties => properties.BEST_TRIPS
+            ? properties.BEST_ROUTE + " (" + properties.BEST_TRIPS + " weekday trips)" : "None found"),
         count("Transit Stops in Tract", "STOPS"),
         field("On-Demand Transit", "ONDEMAND"),
 
@@ -260,6 +388,13 @@ export const POPUPS = {
         field("Phone", "phone"),
         field("How to Ride", "how_to_ride"),
         link("website", "View service information")
+    ],
+
+    station: [
+        field("Rail Station", "name"),
+        field("Lines", "lines"),
+        field("Operator", "agency"),
+        field("County", "county")
     ],
 
     stop: [
@@ -374,8 +509,8 @@ export const POPUPS = {
 //
 // and may have:
 //
-//   visible      true = switched on when the map opens
-//   hover        false = no highlight when the mouse is over it
+//   visible      true = always starts on. Other layers are switched on by the
+//                VIEWS in section 4b
 //   popup        which popup from section 5 to use
 //   sub          small grey text under the name in the sidebar
 //   description  which text from js/descriptions.js its "i" button opens
@@ -389,12 +524,14 @@ export const POPUPS = {
 // LAYER TYPES
 //   "riskPolygons"  polygons colored by a 0-1 score   (census tracts)
 //   "outline"       polygons drawn as outlines only   (boundaries)
-//   "lines"         routes, with a white edge         (bus and rail)
-//   "zones"         striped areas                     (on-demand transit)
+//   "mask"          fades everything outside a shape  (regions)
+//   "routes"        lines, bolder when more frequent  (bus and rail)
+//   "stations"      white dots with names             (rail stations)
+//   "zones"         dashed outlines                   (on-demand transit)
 //   "symbolPoints"  one colored shape per point       (everything else)
 //
 // The available shapes for "symbolPoints" are in css/styles.css, section 6:
-// diamond, square, circle, triangle, cross, book, hexagon, star.
+// diamond, square, circle, triangle, cross, book, hexagon, star, pin.
 // ============================================================================
 
 export const LAYERS = [
@@ -409,7 +546,7 @@ export const LAYERS = [
         pane: "censusPane",
         visible: true,
         scoreField: "SVI",
-        style: { weight: 0.25, opacity: 1, color: "#000000", fillOpacity: 0.8 },
+        style: { weight: 0.4, opacity: 0.55, color: "#475569", fillOpacity: 0.75 },
         popup: POPUPS.censusTract,
         sub: "Social Vulnerability Index (SVI) score",
         description: "svi"
@@ -420,34 +557,52 @@ export const LAYERS = [
     {
         id: "rail",
         label: "Rail",
-        type: "lines",
+        type: "routes",
         file: "Transit_Rail.geojson",
         pane: "railPane",
-        visible: true,
-        style: { color: "#4C1D95", weight: 4, opacity: 1 },
+        style: { color: "#312E81", weight: 5, opacity: 1 },
+        quiet: { color: "#0F172A", weight: 2.4, opacity: 0.85 },
+        color: { weight: 3.2, opacity: 1 },
+        casing: 3,
+        badges: "rail",
         popup: POPUPS.transitRoute,
         sub: "RTD light rail and commuter rail"
     },
     {
+        id: "stations",
+        label: "Rail Stations",
+        type: "stations",
+        file: "Transit_Stations.geojson",
+        pane: "stationPane",
+        popup: POPUPS.station,
+        sub: "Names appear as you zoom in"
+    },
+    {
         id: "intercityBus",
         label: "Intercity Bus",
-        type: "lines",
+        type: "routes",
         file: "Transit_Intercity_Bus.geojson",
         pane: "intercityPane",
-        visible: true,
-        style: { color: "#0F766E", weight: 3.5, opacity: 1 },
+        style: { color: "#0F766E", weight: 4.2, opacity: 1 },
+        quiet: { color: "#1E293B", weight: 1.8, opacity: 0.7 },
+        color: { color: "#0F766E", weight: 2.8, opacity: 0.95 },      // on "Vulnerability + transit"
+        badges: "bus",
         popup: POPUPS.transitRoute,
         sub: "Bustang and Bustang Outrider"
     },
     {
         id: "localBus",
         label: "Local Bus Routes",
-        type: "lines",
+        type: "routes",
         file: "Transit_Local_Bus.geojson",
         pane: "busPane",
-        visible: true,
-        noEdge: true,
-        style: { color: "#1D4ED8", weight: 1.75, opacity: 0.9 },
+        byService: true,
+        casing: 1.6,
+        casingOpacity: 0.8,
+        numbers: true,
+        style: { color: "#0076CE", weight: 2.5, opacity: 1 },
+        quiet: { color: "#1E293B", weight: 1.3, opacity: 0.6 },
+        color: { color: "#1D4ED8", opacity: 0.85 },     // on "Vulnerability + transit"
         popup: POPUPS.transitRoute,
         sub: "RTD, Via, Golden, CU and Alamosa's Freedom Wagon"
     },
@@ -457,10 +612,11 @@ export const LAYERS = [
         type: "zones",
         file: "Transit_On_Demand.geojson",
         pane: "zonePane",
-        visible: true,
-        style: { color: "#1E3A8A", weight: 2, opacity: 0.9, dashArray: "6 5" },
+        // css/styles.css adds a light tint in the Transit map view only: over
+        // the census tracts it would change how the SVI colors read
+        style: { color: "#4F46E5", weight: 2, opacity: 0.9, dashArray: "3 5", fillOpacity: 0 },
         popup: POPUPS.onDemand,
-        sub: "Rides booked by phone. Click an edge for details"
+        sub: "Rides booked by phone"
     },
     {
         id: "stops",
@@ -468,7 +624,6 @@ export const LAYERS = [
         type: "symbolPoints",
         file: "Transit_Stops.geojson",
         pane: "stopPane",
-        visible: true,
         color: "#FFFFFF",
         shape: "circle",
         size: 9,
@@ -477,7 +632,7 @@ export const LAYERS = [
         sub: "Appear as you zoom in"
     },
 
-    // ---- Program partners (stars) ------------------------------------------
+    // ---- Program partners (pins) -------------------------------------------
 
     {
         id: "partnerSites",
@@ -485,10 +640,9 @@ export const LAYERS = [
         type: "symbolPoints",
         file: "Program_Partner_Sites.geojson",
         pane: "partnerPane",
-        visible: true,
-        color: "#111111",
-        shape: "star",
-        size: 30,
+        color: "#4338CA",
+        shape: "pin",
+        size: 26,
         popup: POPUPS.partnerSite,
         sub: "Fort Lyon, Denver Recovery Group, Creative Treatment Options"
     },
@@ -500,7 +654,6 @@ export const LAYERS = [
         label: "Recovery Friendly Workplaces",
         type: "symbolPoints",
         file: "Recovery_Friendly_Workplaces.geojson",
-        visible: true,
         color: "#00E5FF",
         shape: "diamond",
         size: 14,
@@ -511,7 +664,6 @@ export const LAYERS = [
         label: "Supported Employment (IPS) Agencies",
         type: "symbolPoints",
         file: "IPS_Agencies.geojson",
-        visible: true,
         color: "#FFB3DE",
         shape: "diamond",
         popup: POPUPS.ipsAgency,
@@ -523,7 +675,6 @@ export const LAYERS = [
         label: "Workforce Centers",
         type: "symbolPoints",
         file: "Workforce_Centers.geojson",
-        visible: true,
         color: "#4CE600",
         shape: "square",
         popup: POPUPS.workforceCenter
@@ -533,7 +684,6 @@ export const LAYERS = [
         label: "Vocational Rehabilitation (DVR)",
         type: "symbolPoints",
         file: "DVR_Offices.geojson",
-        visible: true,
         color: "#228B22",
         shape: "square",
         popup: POPUPS.dvrOffice
@@ -564,7 +714,6 @@ export const LAYERS = [
         label: "Public Schools (PK-12)",
         type: "symbolPoints",
         file: "Public_Schools.geojson",
-        visible: true,
         color: "#1F78B4",
         shape: "triangle",
         size: 13,
@@ -589,7 +738,6 @@ export const LAYERS = [
         label: "Colleges & Technical Schools",
         type: "symbolPoints",
         file: "Colleges_and_Technical_Schools.geojson",
-        visible: true,
         color: "#8A2BE2",
         shape: "book",
         popup: POPUPS.college
@@ -611,7 +759,6 @@ export const LAYERS = [
         label: "Hospitals",
         type: "symbolPoints",
         file: "Hospitals.geojson",
-        visible: true,
         color: "#FF5FC4",
         shape: "cross",
         popup: POPUPS.hospital
@@ -621,7 +768,6 @@ export const LAYERS = [
         label: "SUD Treatment Centers",
         type: "symbolPoints",
         file: "SUD_Treatment.geojson",
-        visible: true,
         color: "#0070FF",
         shape: "cross",
         popup: POPUPS.treatment,
@@ -642,13 +788,12 @@ export const LAYERS = [
 
     {
         id: "regions",
-        label: "Region Boundaries",
-        type: "outline",
+        label: "Fade Outside the Regions",
+        type: "mask",
         file: "Regions.geojson",
-        pane: "regionPane",
+        pane: "maskPane",
         visible: true,
-        hover: false,
-        style: { color: "#000000", weight: 4, opacity: 1, fill: false }
+        style: { fillColor: "#F8FAFC", fillOpacity: 0.62 }
     },
     {
         id: "counties",
@@ -657,9 +802,11 @@ export const LAYERS = [
         file: "Counties.geojson",
         pane: "countyPane",
         visible: true,
-        hover: false,
-        style: { color: "#000000", weight: 1.75, opacity: 1, fill: false },
-        labelField: "county"
+        // smoothFactor 0 and full opacity: neighbors draw their shared
+        // border twice, and it must not look thicker than the others
+        style: { color: "#64748B", weight: 1, opacity: 1, fill: false, smoothFactor: 0 }
+
+        // To write each county's name on the map, add:   labelField: "county"
     }
 ];
 
@@ -683,7 +830,7 @@ export const LAYER_LIST = [
     {
         title: "Transit",
         description: "transit",
-        items: ["rail", "intercityBus", "localBus", "onDemand", "stops"]
+        items: ["rail", "stations", "intercityBus", "localBus", "onDemand", "stops"]
     },
     {
         title: "Program partners",

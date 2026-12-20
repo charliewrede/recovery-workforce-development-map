@@ -21,8 +21,8 @@ from pathlib import Path
 import geopandas as gpd
 import pandas as pd
 from shapely import wkt
-from shapely.geometry import LineString, MultiLineString, shape
-from shapely.ops import unary_union
+from shapely.geometry import LineString, MultiLineString, MultiPoint, Point, shape
+from shapely.ops import nearest_points, polylabel, unary_union
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT, CACHE = ROOT / "Data", ROOT / "scripts" / "cache"
@@ -78,7 +78,9 @@ def download():
 def save(gdf, name, digits=5):
     """Writes a GeoJSON file with rounded coordinates and without empty values."""
     def trim(c):
-        return [trim(x) for x in c] if isinstance(c[0], (list, tuple)) else [round(c[0], digits), round(c[1], digits)]
+        if isinstance(c[0], (list, tuple)):
+            return [trim(x) for x in c]
+        return [round(c[0], digits), round(c[1], digits), *(round(z, 2) for z in c[2:])]   # c[2] = lane, rail only
     features = []
     for f in json.loads(gdf.to_json())["features"]:
         f["geometry"]["coordinates"] = trim(f["geometry"]["coordinates"])
@@ -123,7 +125,7 @@ SVI_FIELDS = ["E_TOTPOP", "E_HH", "E_NOVEH", "EP_POV150", "EP_UNEMP", "EP_HBURD"
               "EP_DISABL", "EP_SNGPNT", "EP_LIMENG", "EP_MINRTY", "EP_MUNIT", "EP_MOBILE", "EP_CROWD", "EP_NOVEH", "EP_GROUPQ"]
 
 
-def build_tracts(stops, zones):
+def build_tracts(stops, zones, routes):
     svi = pd.read_csv(CACHE / "svi.csv", dtype={"FIPS": str}, encoding="utf-8-sig")
     svi["GEOID"] = svi.FIPS.str.zfill(11)
     t = gpd.read_file(CACHE / "tracts.zip").to_crs(4326)
@@ -171,7 +173,22 @@ def build_tracts(stops, zones):
             if z.geometry.intersection(tract).length > 1000:
                 note = f"{z.service} ({z.phone}, part of tract)"
                 merged.loc[i, "ONDEMAND"] = "; ".join(filter(None, [merged.loc[i, "ONDEMAND"], note]))
-    return merged[["GEOID", "tract_name", "county", "region", "SVI", "RANK_REGION", "RANK_ALL"] + SVI_FIELDS + ["STOPS", "ONDEMAND", "geometry"]]
+
+    # Best scheduled service within a quarter mile (400 m) of the tract: the weekday
+    # trips, both directions together, of the busiest single route stopping there.
+    # 120 trips is about every 15 minutes all day and 30 is about hourly.
+    # js/config.js uses the same cut points (SERVICE_LEVELS).
+    trips = {(x.agency, x.route.split(" · ")[0]): (x.weekday_trips, x.route) for x in routes.itertuples()}
+    near = stops.to_crs(26913).sjoin(gpd.GeoDataFrame(merged[["GEOID"]], geometry=flat.geometry.buffer(400), crs=26913), predicate="within")
+    best = {}
+    for x in near.itertuples():
+        for name in x.routes.split(", "):
+            best[x.GEOID] = max(best.get(x.GEOID, (0, "")), trips.get((x.agency, name), (0, "")))
+    merged["BEST_TRIPS"] = [best.get(i, (0, ""))[0] for i in merged.GEOID]
+    merged["BEST_ROUTE"] = [best.get(i, (0, ""))[1] for i in merged.GEOID]
+    merged["SERVICE"] = ["Frequent" if n >= 120 else "Regular" if n >= 30 else "Limited" if n > 0 else "On-demand only" if d else "None"
+                         for n, d in zip(merged.BEST_TRIPS, merged.ONDEMAND)]
+    return merged[["GEOID", "tract_name", "county", "region", "SVI", "RANK_REGION", "RANK_ALL"] + SVI_FIELDS + ["STOPS", "ONDEMAND", "SERVICE", "BEST_TRIPS", "BEST_ROUTE", "geometry"]]
 
 
 # ---------------------------------------------------------------- transit ---
@@ -204,6 +221,22 @@ class Feed:
             if score > best.get(kind, (0, None))[0]:
                 best[kind] = (score, on)
         return {k: v[1] for k, v in best.items()}
+
+
+def label_spot(route_type, lines, parts):
+    """Where the map writes a route's name, as "lon,lat". Rail: the end of the line away from
+    downtown. Buses with a long stretch in a rural region: a third of the way along."""
+    if route_type in "012":
+        ends = [Point(c) for c in (lambda g: (g.coords[0], g.coords[-1]))(max(lines, key=lambda g: g.length))]
+        spot = max(ends, key=lambda q: q.distance(Point(-104.9995, 39.7527)))
+    else:
+        rural = COUNTIES[COUNTIES.region != "Metro Denver"].to_crs(26913).union_all()
+        inside = MultiLineString(parts).intersection(rural)
+        if inside.length < 30000:
+            return ""
+        inside = max(getattr(inside, "geoms", [inside]), key=lambda g: g.length)
+        spot = gpd.GeoSeries([inside.interpolate(0.3, normalized=True)], crs=26913).to_crs(4326)[0]
+    return f"{spot.x:.5f},{spot.y:.5f}"
 
 
 def route_lines(name, agency, website, keep=lambda r: True):
@@ -253,7 +286,8 @@ def route_lines(name, agency, website, keep=lambda r: True):
         short, long = (r.get("route_short_name") or "").strip(), (r.get("route_long_name") or "").strip()
         rows.append({"agency": agency, "route": long if short in ("", "CDOT Outrider") else f"{short} · {long}" if long else short,
                      "weekday_trips": c["weekday"], "saturday_trips": c["saturday"], "sunday_trips": c["sunday"],
-                     "website": website, "_type": r["route_type"]})
+                     "website": website, "_type": r["route_type"],
+                     "line": short, "color": "#" + (r.get("route_color") or "1D4ED8"), "label_at": label_spot(r["route_type"], lines, parts)})
         geoms.append(MultiLineString(parts))
     lines = gpd.GeoDataFrame(rows, geometry=gpd.GeoSeries(geoms, crs=26913).to_crs(4326).values, crs=4326)
 
@@ -268,6 +302,115 @@ def route_lines(name, agency, website, keep=lambda r: True):
                      {"stop": s["stop_name"], "agency": agency, "routes": ", ".join(sorted(served[s["stop_id"]]))})
                     for s in feed.read("stops.txt") if s["stop_id"] in served])
     return lines, stops
+
+
+# Rail lines that share a track are drawn side by side, like on a printed transit map.
+# This is their order from left to right, looking along the track towards Union Station.
+# It is chosen so that lines rarely cross where they split up.
+LANE_ORDER = "WCDHLETRANBG"
+
+
+def add_lanes(rail):
+    """Gives every point of every rail line a "lane", stored as a third coordinate: 0 is the
+    middle of the track, 1 is one line-width to the right, -0.5 half a width to the left.
+    js/transit.js turns lanes into pixels."""
+    union = gpd.GeoSeries([Point(-105.0005, 39.7537)], crs=4326).to_crs(26913)[0]
+    rail = rail.to_crs(26913).copy()
+    step = 50                                             # metres between points
+
+    main = {}
+    for line, geom in zip(rail.line, rail.geometry):
+        longest = max(geom.geoms, key=lambda g: g.length)
+        if Point(longest.coords[0]).distance(union) < Point(longest.coords[-1]).distance(union):
+            longest = longest.reverse()                   # every line runs towards Union Station
+        main[line] = longest
+
+    def heading(g, d):
+        a, b = g.interpolate(max(d - step, 0)), g.interpolate(min(d + step, g.length))
+        n = a.distance(b) or 1
+        return (b.x - a.x) / n, (b.y - a.y) / n
+
+    def lanes(line):
+        g = main[line]
+        at = [min(i * step, g.length) for i in range(int(g.length // step) + 2)]
+        # Which lines run along the same track at each point
+        shared = []
+        for d in at:
+            q, (hx, hy) = g.interpolate(d), heading(g, d)
+            group = {line}
+            for other, o in main.items():
+                if other != line and o.distance(q) < 60:
+                    ox, oy = heading(o, o.project(q))
+                    if abs(hx * ox + hy * oy) > 0.85:
+                        group.add(other)
+            shared.append("".join(sorted(group, key=LANE_ORDER.find)))
+        # Short stretches are crossings or gaps in the match, not shared track
+        runs = []
+        for i, group in enumerate(shared):
+            if runs and runs[-1][0] == group:
+                runs[-1][2] = i
+            else:
+                runs.append([group, i, i])
+        long = [r for r in runs if (r[2] - r[1]) * step >= 600] or [max(runs, key=lambda r: r[2] - r[1])]
+        merged = []
+        for group, a, b in long:
+            if merged and merged[-1][0] == group:
+                merged[-1][2] = b
+            else:
+                merged.append([group, a if merged else 0, b])
+        merged[-1][2] = len(at) - 1
+
+        out = []
+        for group, a, b in merged:
+            first = main[group[0]]                        # all lines of a group follow this one
+            lane = group.index(line) - (len(group) - 1) / 2
+            spots = []
+            # Leaves a gap at each end, where the line slides over to its next lane
+            for i in range(a + 2 if a else a, (b - 1 if b < len(at) - 1 else b) + 1):
+                q = g.interpolate(at[i])
+                on = first.interpolate(first.project(q))
+                q = on if on.distance(q) < 90 else q
+                if not spots or q.distance(Point(spots[-1])) > 5:
+                    spots.append((q.x, q.y))
+            if len(spots) > 1:
+                spots = LineString(spots).simplify(6).coords
+            hx, hy = heading(g, at[(a + b) // 2])
+            fx, fy = heading(first, first.project(g.interpolate(at[(a + b) // 2])))
+            side = 1 if hx * fx + hy * fy > 0 else -1
+            out += [(x, y, lane * side) for x, y in spots]
+        print("   rail", line, [(g_, (b - a) * step) for g_, a, b in merged])
+        return LineString(out)
+
+    rail["geometry"] = [MultiLineString([lanes(line)]) for line in rail.line]
+    return rail.to_crs(4326)
+
+
+def build_stations(stops, rail):
+    """One point per rail station (the stops file has one per platform)."""
+    letters = set(rail.line)
+    flat = rail.to_crs(26913)
+    groups = defaultdict(lambda: [set(), []])
+    served = stops[(stops.agency == "RTD") & stops.routes.apply(lambda r: bool(set(r.split(", ")) & letters))].to_crs(26913)
+    for stop, routes, q in zip(served.stop, served.routes, served.geometry):
+        name = re.sub(r"\s+(Center Track|Track \d+|[NSEW]-Bound)$", "", stop).replace("Stn", "Station")
+        name = re.sub(r"\s+Station$", "", name).replace("Ridgegate", "RidgeGate").replace(" / ", "/")
+        name = {"Union": "Union Station"}.get(name, name)
+        groups[name][0].update(set(routes.split(", ")) & letters)
+        groups[name][1].append(q)
+    middles = {name: MultiPoint(q).centroid for name, (_, q) in groups.items()}
+    ends = defaultdict(set)                               # station -> lines that end there
+    for line, g in zip(flat.line, flat.geometry):
+        for c in (g.geoms[0].coords[0], g.geoms[-1].coords[-1]):
+            ends[min((n for n in groups if line in groups[n][0]), key=lambda n: middles[n].distance(Point(c[:2])))].add(line)
+    rows = []
+    for name, (lines, platforms) in groups.items():
+        middle = middles[name]
+        near = [g for line, g in zip(flat.line, flat.geometry) if line in lines]
+        track = min(near, key=middle.distance)
+        spot = track.interpolate(track.project(middle)) if track.geom_type == "LineString" else nearest_points(track, middle)[0]
+        rows.append({"name": name, "agency": "RTD", "lines": ", ".join(sorted(lines)),
+                     "major": int(len(ends[name]) * 2 >= len(lines)), "geometry": Point(spot.x, spot.y)})
+    return locate(gpd.GeoDataFrame(rows, crs=26913).to_crs(4326))
 
 
 def build_fixed_routes():
@@ -289,7 +432,7 @@ def build_fixed_routes():
         intercity.append(l); stops.append(s)
     area = COUNTIES.union_all()
     tidy = lambda x: x[x.intersects(area)].drop(columns="_type")
-    return (tidy(rail), tidy(pd.concat(local, ignore_index=True)),
+    return (add_lanes(tidy(rail)), tidy(pd.concat(local, ignore_index=True)),
             tidy(pd.concat(intercity, ignore_index=True)), locate(pd.concat(stops, ignore_index=True)))
 
 
@@ -458,8 +601,14 @@ if __name__ == "__main__":
     COUNTIES = build_counties()
     rail, local, intercity, stops = build_fixed_routes()
     zones = build_on_demand()
-    save(build_tracts(stops, zones), "Census_Tracts_SVI.geojson")
-    save(COUNTIES, "Counties.geojson", 4)
+    save(build_tracts(stops, zones, pd.concat([rail, local, intercity])), "Census_Tracts_SVI.geojson")
+    # The name goes in the middle of the county's largest piece. If the middle is
+    # outside it (an odd shape), it goes in the roomiest spot instead.
+    flat = COUNTIES.to_crs(26913).geometry
+    pieces = [max(getattr(g, "geoms", [g]), key=lambda p: p.area) for g in flat]
+    spots = [p.centroid if p.contains(p.centroid) else polylabel(p, 200) for p in pieces]
+    spots = gpd.GeoSeries(spots, crs=26913).to_crs(4326)
+    save(COUNTIES.assign(label_at=[f"{q.x:.4f},{q.y:.4f}" for q in spots]), "Counties.geojson", 4)
     edges = COUNTIES.to_crs(26913).dissolve("region").reset_index()
     save(edges.to_crs(4326)[["region", "geometry"]], "Regions.geojson")
     save(rail, "Transit_Rail.geojson")
@@ -467,4 +616,5 @@ if __name__ == "__main__":
     save(intercity, "Transit_Intercity_Bus.geojson")
     save(zones, "Transit_On_Demand.geojson")
     save(stops, "Transit_Stops.geojson")
+    save(build_stations(stops, rail), "Transit_Stations.geojson")
     build_schools(); build_hospitals(); build_resources()

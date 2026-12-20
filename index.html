@@ -10,6 +10,8 @@
         js/config.js ....... what is on the map: layers, colors, popups
         js/descriptions.js . the text behind the "i" buttons, and the sources
         js/main.js ......... the starting point; builds the map step by step
+        js/basemaps.js ..... the background maps
+        js/transit.js ...... draws routes, stations and ride-by-phone zones
         js/layers.js ....... loads the data and draws the layers
         js/popups.js ....... builds popup text
         js/sidebar.js ...... fills in the sidebar (layer list, figures, sources)
@@ -37,7 +39,7 @@
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 
     <!-- This map's own styles -->
-    <link rel="stylesheet" href="css/styles.css?v=2" />
+    <link rel="stylesheet" href="css/styles.css?v=11" />
 
     <!-- Version numbers: browsers keep old copies of these files for a while.
          After changing a css or js file, raise every "v=" number on this page
@@ -45,12 +47,14 @@
     <script type="importmap">
     {
         "imports": {
-            "./js/config.js": "./js/config.js?v=2",
-            "./js/descriptions.js": "./js/descriptions.js?v=2",
-            "./js/layers.js": "./js/layers.js?v=2",
-            "./js/popups.js": "./js/popups.js?v=2",
-            "./js/search.js": "./js/search.js?v=2",
-            "./js/sidebar.js": "./js/sidebar.js?v=2"
+            "./js/basemaps.js": "./js/basemaps.js?v=11",
+            "./js/config.js": "./js/config.js?v=11",
+            "./js/descriptions.js": "./js/descriptions.js?v=11",
+            "./js/layers.js": "./js/layers.js?v=11",
+            "./js/popups.js": "./js/popups.js?v=11",
+            "./js/search.js": "./js/search.js?v=11",
+            "./js/sidebar.js": "./js/sidebar.js?v=11",
+            "./js/transit.js": "./js/transit.js?v=11"
         }
     }
     </script>
@@ -69,6 +73,13 @@
                     employment, education and treatment resources in three Colorado regions.</p>
             </header>
 
+            <section class="guide">
+                <details>
+                    <summary>How to use this map</summary>
+                    <div id="guide"></div>
+                </details>
+            </section>
+
             <section>
                 <h2>Choose a region</h2>
                 <div id="regions" class="basemaps regions"></div>
@@ -76,17 +87,26 @@
             </section>
 
             <section>
-                <h2>Find an address</h2>
-                <div id="search" class="search"></div>
-                <div class="hint">Or click anything on the map for details. Hovering highlights it.</div>
+                <h2>What do you want to see?</h2>
+                <div id="views" class="basemaps views"></div>
+                <div id="viewText" class="view-text"></div>
             </section>
 
             <section>
-                <h2>Map layers</h2>
+                <h2>Find an address</h2>
+                <div id="search" class="search"></div>
+                <div class="hint">Or click anything on the map for details.</div>
+            </section>
+
+            <section>
+                <h2>Background map</h2>
                 <div id="basemaps" class="basemaps"></div>
-                <div id="layers">
-                    <div class="hint">Loading map data…</div>
-                </div>
+                <details class="all-layers">
+                    <summary>Choose individual layers</summary>
+                    <div id="layers">
+                        <div class="hint">Loading map data…</div>
+                    </div>
+                </details>
             </section>
 
             <section>
@@ -95,19 +115,10 @@
                     <summary>Sources</summary>
                     <ol id="sources" class="sources"></ol>
                 </details>
-                <div class="hint">Methods and limitations are under the ⓘ buttons in the layer list.</div>
+                <div class="hint">Methods and limitations are under the ⓘ buttons in “Choose individual layers”.</div>
             </section>
 
         </aside>
-
-        <!-- The stripes that fill on-demand transit zones (css/styles.css, section 7) -->
-        <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-            <defs>
-                <pattern id="stripes" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-                    <line x1="0" y1="0" x2="0" y2="9" stroke="#1E3A8A" stroke-width="1.6" stroke-opacity="0.5" />
-                </pattern>
-            </defs>
-        </svg>
 
         <!-- Leaflet draws the map inside this element -->
         <div id="map"></div>
@@ -121,7 +132,7 @@
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
     <!-- This map's own code. main.js loads the other js files itself. -->
-    <script type="module" src="js/main.js?v=2"></script>
+    <script type="module" src="js/main.js?v=11"></script>
 
 </body>
 

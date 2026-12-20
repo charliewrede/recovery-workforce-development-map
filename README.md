@@ -21,12 +21,15 @@ key's allowed origins in your Geoapify account, or put another key in
 
 | To change...                                          | Edit                 |
 |-------------------------------------------------------|----------------------|
-| Colors, symbols, layers on at start, popup rows       | `js/config.js`       |
+| Colors, symbols, popup rows                           | `js/config.js`       |
+| The view buttons and which layers each one turns on   | `js/config.js`, 4b   |
+| How transit lines and badges are drawn                | `js/transit.js`      |
+| The background maps and the colors of the "Map" one   | `js/basemaps.js`     |
 | The "i" button text and the source list               | `js/descriptions.js` |
 | Title and introduction                                | `index.html`         |
 | The look of the sidebar, popups and legend            | `css/styles.css`     |
 
-If a change does not appear, raise every `?v=2` in `index.html` to `?v=3`.
+If a change does not appear, raise every `?v=3` in `index.html` to `?v=4`.
 
 ## Updating the data
 
@@ -49,6 +52,6 @@ https://mountainvalleytransit.com for changes.
   the same as the scores on the Denver map, which rank Denver tracts only.
 - Treatment centers without a published address are missing.
 - The program plan does not say which partner clinics will host the pilot, so all
-  of their locations are starred. Partner sites are set in `scripts/build_data.py`.
+  of their locations are mapped. Partner sites are set in `scripts/build_data.py`.
 - Rides limited to certain clients (Medicaid, veterans, human services) are not shown.
 - Fully online public schools are left out.

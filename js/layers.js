@@ -10,7 +10,6 @@
 //   3. Symbols .............. symbolHtml()
 //   4. Layer builders ....... one function per layer "type"
 //   5. Building all layers .. createLayers()
-//   6. Hover highlight ...... addHoverResponse()
 // ============================================================================
 
 import {
@@ -19,8 +18,12 @@ import {
     POPUP_PANE,
     RISK_SCALE,
     NO_DATA_COLOR,
-    TOP_TRACTS
+    TOP_TRACTS,
+    GAP_COLORS,
+    GAP_OTHER
 } from "./config.js";
+
+import { createRoutes, createStations, createZones } from "./transit.js";
 
 import { createPopupBuilder } from "./popups.js";
 
@@ -129,17 +132,60 @@ function createRiskPolygons(config, data) {
             feature.properties.isTopFiveSVI = true;
         });
 
-    return L.geoJSON(data, {
+    const sviColor = ({ properties }) => properties.isTopFiveSVI
+        ? TOP_TRACTS.color
+        : riskColor(properties[config.scoreField]);
+
+    const tracts = L.geoJSON(data, {
         pane: config.pane,
-        style: feature => ({
-            ...config.style,
-            fillColor: feature.properties.isTopFiveSVI
-                ? TOP_TRACTS.color
-                : riskColor(feature.properties[config.scoreField])
-        }),
+        style: feature => ({ ...config.style, fillColor: sviColor(feature) }),
         onEachFeature: popupBinder(config)
     });
+
+    // Used by the views (js/sidebar.js) to recolor the tracts
+    tracts.colorBy = (mode, fillOpacity) => tracts.setStyle(feature => ({
+        fillOpacity,
+        fillColor: mode === "gaps" ? gapColor(feature.properties) : sviColor(feature)
+    }));
+
+    // Pointing at a tract outlines it. There is only ONE outline, which moves
+    // from tract to tract, so a border can never be left behind.
+    const outline = L.geoJSON(null, {
+        pane: "highlightPane",
+        interactive: false,
+        style: { color: "#0F172A", weight: 2.5, opacity: 1, fill: false }
+    });
+
+    const clear = () => outline.clearLayers();
+
+    tracts.on("mouseover", ({ layer }) => {
+        clear();
+        outline.addData(layer.feature);
+    });
+
+    tracts.on("mouseout", clear);
+
+    tracts.on("add", () => {
+        outline.addTo(tracts._map);
+
+        // Also when the mouse leaves the map altogether
+        tracts._map.on("mouseout", clear);
+    });
+
+    tracts.on("remove", () => {
+        clear();
+        outline.remove();
+    });
+
+    return tracts;
 }
+
+// The "Transit gaps" entry for a tract, or undefined when its SVI is not high.
+export const gapEntry = tract => tract.SVI > RISK_SCALE[0].above
+    ? GAP_COLORS.find(({ service }) => service.includes(tract.SERVICE))
+    : undefined;
+
+const gapColor = tract => (gapEntry(tract) || GAP_OTHER).color;
 
 const isMetro = feature => feature.properties.region === "Metro Denver";
 
@@ -149,9 +195,12 @@ function createOutline(config, data) {
 
     const bindPopup = config.popup ? popupBinder(config) : null;
 
-    return L.geoJSON(data, {
+    const labels = [];
+
+    const shapes = L.geoJSON(data, {
         pane: config.pane,
         style: config.style,
+        smoothFactor: config.style.smoothFactor ?? 1,
         onEachFeature: function (feature, layer) {
 
             if (bindPopup) {
@@ -162,61 +211,46 @@ function createOutline(config, data) {
             const name = feature.properties && feature.properties[config.labelField];
 
             if (config.labelField && name) {
-                layer.bindTooltip(name, {
-                    permanent: true,
-                    direction: "center",
+                // Leaflet would use the middle of the first piece of the
+                // county, which can be a tiny one, so the data gives the spot
+                const [lng, lat] = feature.properties.label_at.split(",").map(Number);
 
-                    // Metro counties are small, so css/styles.css hides their
-                    // names until the map is zoomed in
-                    className: "area-label" + (isMetro(feature) ? " area-label-metro" : ""),
+                labels.push(L.marker([lat, lng], {
                     pane: "labelPane",
-                    opacity: 1,
-                    interactive: false
-                });
+                    interactive: false,
+                    icon: L.divIcon({
+
+                        // Metro counties are small, so css/styles.css hides their
+                        // names until the map is zoomed in
+                        className: "area-label" + (isMetro(feature) ? " area-label-metro" : ""),
+                        html: "<span>" + name + "</span>",
+                        iconSize: [0, 0]
+                    })
+                }));
             }
         }
     });
+
+    return L.layerGroup([shapes, ...labels]);
 }
 
-// ---- "lines": bus and rail routes ------------------------------------------
+// ---- "mask": fades everything outside the regions --------------------------
+// A pale sheet over the whole map with holes cut out for the regions, so that
+// the eye goes to the regions first.
 
-function createLines(config, data) {
+function createMask(config, data) {
 
-    // A wider white line underneath keeps the route readable on dark tracts.
-    // It must be created first: Leaflet draws a group in order of creation.
-    const edge = L.geoJSON(data, {
+    const world = [[-85, -180], [-85, 180], [85, 180], [85, -180]];
+
+    const holes = data.features.flatMap(({ geometry }) =>
+        (geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates)
+            .map(rings => rings[0].map(([lng, lat]) => [lat, lng])));
+
+    return L.polygon([world, ...holes], {
+        ...config.style,
         pane: config.pane,
         interactive: false,
-        style: { color: "#FFFFFF", weight: config.style.weight + 3, opacity: 0.9 }
-    });
-
-    const routes = L.geoJSON(data, {
-        pane: config.pane,
-        style: config.style,
-        onEachFeature: popupBinder(config)
-    });
-
-    addHoverResponse(routes);
-
-    return config.noEdge ? routes : L.layerGroup([edge, routes]);
-}
-
-// ---- "zones": striped areas (on-demand transit) ----------------------------
-
-function createZones(config, data) {
-
-    return L.geoJSON(data, {
-        pane: config.pane,
-
-        // The stripes come from the "transit-zone" class in css/styles.css.
-        // Only the edge of a zone reacts to the mouse, so that the census
-        // tracts underneath can still be clicked.
-        style: feature => ({
-            ...config.style,
-            className: feature.geometry.type.includes("Polygon") ? "transit-zone" : "",
-            weight: feature.geometry.type.includes("Polygon") ? config.style.weight : 5
-        }),
-        onEachFeature: popupBinder(config)
+        stroke: false
     });
 }
 
@@ -241,8 +275,6 @@ function createSymbolPoints(config, data) {
         pointToLayer: (feature, latlng) => L.marker(latlng, { pane, icon }),
         onEachFeature: popupBinder(config)
     });
-
-    addHoverResponse(points);
 
     return config.minZoom ? showWhenZoomedIn(points, config.minZoom) : points;
 }
@@ -282,7 +314,9 @@ function showWhenZoomedIn(points, minZoom) {
 const BUILDERS = {
     riskPolygons: createRiskPolygons,
     outline: createOutline,
-    lines: createLines,
+    mask: createMask,
+    routes: createRoutes,
+    stations: createStations,
     zones: createZones,
     symbolPoints: createSymbolPoints
 };
@@ -302,102 +336,7 @@ export function createLayers(data) {
 
         layers[config.id] = BUILDERS[config.type](config, data[config.id]);
 
-        // Lines and points add their own hover response above
-        if (config.hover !== false && ["riskPolygons", "zones"].includes(config.type)) {
-            addHoverResponse(layers[config.id]);
-        }
     });
 
     return layers;
-}
-
-
-// ============================================================================
-// 6. HOVER HIGHLIGHT
-//
-// Makes each feature react when the mouse moves over it. What "react" means
-// depends on how the feature is drawn.
-// ============================================================================
-
-function addHoverResponse(layerGroup) {
-
-    layerGroup.eachLayer(function (layer) {
-
-        // ---- Circle markers: grow slightly -----------------------
-        if (
-            typeof layer.setRadius === "function" &&
-            typeof layer.getRadius === "function"
-        ) {
-            const originalRadius = layer.getRadius();
-            const originalWeight = layer.options.weight;
-
-            layer.on("mouseover", function () {
-                this.setRadius(originalRadius + 2);
-                this.setStyle({ weight: 2 });
-            });
-
-            layer.on("mouseout", function () {
-                this.setRadius(originalRadius);
-                this.setStyle({ weight: originalWeight });
-            });
-
-            return;
-        }
-
-        // ---- Polygons and lines: thicker outline, brought to front ---
-        if (typeof layer.setStyle === "function" && layer.options) {
-
-            const originalWeight = layer.options.weight;
-            const originalFillOpacity = layer.options.fillOpacity;
-
-            layer.on("mouseover", function () {
-
-                this.setStyle({
-                    weight: Math.max(Number(originalWeight) || 1, 1) + 2,
-                    fillOpacity:
-                        originalFillOpacity !== undefined
-                            ? Math.min(Number(originalFillOpacity), 1)
-                            : undefined
-                });
-
-                if (this.bringToFront) {
-                    this.bringToFront();
-                }
-            });
-
-            layer.on("mouseout", function () {
-                this.setStyle({
-                    weight: originalWeight,
-                    fillOpacity: originalFillOpacity
-                });
-            });
-
-            return;
-        }
-
-        // ---- Symbol markers: scale up 15% ---------------------
-        if (typeof layer.getElement === "function") {
-
-            layer.on("mouseover", function () {
-
-                const element = this.getElement();
-
-                if (element) {
-                    element.style.transformOrigin = "center center";
-                    element.style.transform += " scale(1.15)";
-                    element.style.transition = "transform 0.12s ease";
-                }
-            });
-
-            layer.on("mouseout", function () {
-
-                const element = this.getElement();
-
-                if (element) {
-                    element.style.transform =
-                        element.style.transform.replace(" scale(1.15)", "");
-                }
-            });
-        }
-    });
 }
